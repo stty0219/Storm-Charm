@@ -148,12 +148,14 @@ Date: Nov 12 2021
 - 哈氣測試：溫度約升 2 °C、濕度約升 10 %RH，約 30 秒內逐漸回到原值。
 - 氣壓與 Google 顯示的地區氣壓差約 5 hPa。Google 的值可能是海平面氣壓，待改以氣象署測站氣壓對照。
 
+**Zephyr 環境**：WSL2（Ubuntu 24.04）建置完成，板子名稱 `xiao_ble`，編譯 `samples/basic/blinky` 並以 UF2 手動燒錄，LED 正常閃爍。步驟、版本與踩過的坑見 [`docs/dev-environment.md`](docs/dev-environment.md)。
+
 ### 韌體
 
 - 定時取樣（BME280 forced mode），第一版先以每 2 分鐘一筆試行
 - 環形緩衝區，以開機後相對時間作為時間戳記；初步規劃放 RAM、約保留 7 天，重開機或電池沒電資料會遺失，所以至少每天同步一次
 - BLE：低頻廣播；連線後提供「讀即時值」與「批次讀歷史」；資料格式與服務設計見 [`docs/data-format-spec.md`](docs/data-format-spec.md)
-- 開發環境：採用 **Zephyr（nRF Connect SDK）**，在 Windows 的 WSL2 Ubuntu 中開發，兼作 RTOS 經驗累積；Arduino 為備案（環境設定卡關時，先用它把資料收起來，資料格式不變）
+- 開發環境：採用 **Zephyr**（上游 Zephyr 加 Zephyr SDK，非 nRF Connect SDK），在 Windows 的 WSL2 Ubuntu 中開發，兼作 RTOS 經驗累積；Arduino 為備案（環境設定卡關時，先用它把資料收起來，資料格式不變）；環境建置與日常流程見 [`docs/dev-environment.md`](docs/dev-environment.md)
 
 ### 網頁 App（階段 A：電腦戰情室；階段 B：手機）
 
