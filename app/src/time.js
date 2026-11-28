@@ -13,13 +13,13 @@ export function uptimeToHostMs(anchor, uptimeS) {
 }
 
 /**
- * Attach time_ms to records. anchors: array of anchors (latest per boot_id).
- * Records whose boot_id has no anchor get time_ms = null.
+ * Attach time_ms to records. anchors: array of anchors (latest per segment_id).
+ * Records whose segment has no anchor get time_ms = null.
  */
 export function attachTimes(records, anchors) {
-  const byBoot = new Map(anchors.map((a) => [a.boot_id, a]));
+  const bySegment = new Map(anchors.map((a) => [a.segment_id, a]));
   return records.map((r) => {
-    const a = byBoot.get(r.boot_id);
+    const a = bySegment.get(r.segment_id);
     return { ...r, time_ms: a ? uptimeToHostMs(a, r.uptime_s) : null };
   });
 }

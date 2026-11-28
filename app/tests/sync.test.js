@@ -4,7 +4,7 @@ import * as F from './fixtures.js';
 import { FakeDevice } from '../fake/fake-device.js';
 import { MemoryStore } from '../src/store-memory.js';
 import { sync, SyncError } from '../src/sync.js';
-import { syncFake, seqsContiguous, hours, FAST_TIMEOUT_MS } from './helpers.js';
+import { syncFake, timedRecords, seqsContiguous, hours, FAST_TIMEOUT_MS } from './helpers.js';
 
 const START = (seq) => [1, seq & 0xff, (seq >>> 8) & 0xff, (seq >>> 16) & 0xff, (seq >>> 24) & 0xff];
 
@@ -140,13 +140,39 @@ test('sync: negative temperatures survive the whole path', async () => {
   ok(recs.every((r) => r.temperature_cdeg < 0 && r.temperature_cdeg > -1500), 'all negative');
 });
 
-test('sync: stored next_seq ahead of the device for the same boot_id is an error', async () => {
+test('sync: same boot_id but stored next_seq ahead of the device -> new segment, old data kept, flagged', async () => {
+  // Model two boots that drew the same random boot_id.
   const fake = new FakeDevice({ seed: 20 });
-  fake.advance(hours(1));
+  fake.advance(hours(3)); // seq 0..90
   const store = new MemoryStore();
-  await store.putSyncState({ boot_id: fake.bootId, next_seq: 999, last_completed_ms: 0 });
-  const e = await rejects(syncFake(fake, store), (x) => x instanceof SyncError);
-  eq(e.code, 'seq_ahead');
+  const first = await syncFake(fake, store);
+  eq(first.seqMismatch, null);
+  const sameBoot = fake.bootId;
+  fake.reboot();
+  fake.bootId = sameBoot; // collision
+  fake.advance(hours(1)); // seq 0..30
+  const r = await syncFake(fake, store);
+  eq(r.newSegment, true);
+  eq(r.segmentReason, 'seq_mismatch');
+  deepEq(r.seqMismatch, { storedNextSeq: 91, deviceNextSeq: 31 });
+  eq(r.fromSeq, 0);
+  eq(r.received, 31);
+  ok(r.segmentId !== first.segmentId, 'separate segment');
+  const segs = await store.getSegments();
+  deepEq(segs.map((s) => s.boot_id), [sameBoot, sameBoot]);
+  eq((await store.getRecords({ segment_id: first.segmentId })).length, 91); // old data kept
+  ok(seqsContiguous(await store.getRecords({ segment_id: r.segmentId }), 0, 30));
+  // the two segments keep their own anchors and times
+  const recs = await timedRecords(store);
+  const oldSeq0 = recs.find((x) => x.segment_id === first.segmentId && x.seq === 0);
+  const newSeq0 = recs.find((x) => x.segment_id === r.segmentId && x.seq === 0);
+  eq(newSeq0.time_ms - oldSeq0.time_ms, hours(3) * 1000);
+  // a following sync continues the new segment normally
+  fake.advance(hours(1));
+  const next = await syncFake(fake, store);
+  eq(next.newSegment, false);
+  eq(next.segmentId, r.segmentId);
+  eq(next.fromSeq, 31);
 });
 
 // A scripted transport replays given bytes, for cases the fake cannot produce.
@@ -169,8 +195,8 @@ function scripted(packets) {
 test('sync: end marker below already received seq is an error (data kept)', async () => {
   const store = new MemoryStore();
   const t = scripted([F.PACKET_100_101, F.hex('64 00 00 00')]);
-  await store.putSyncState({ boot_id: 0xa1b2c3d4, next_seq: 100, last_completed_ms: 0 });
-  await store.ensureSegment(0xa1b2c3d4, 0);
+  const seg = await store.createSegment(0xa1b2c3d4, 0);
+  await store.putSyncState({ segment_id: seg, boot_id: 0xa1b2c3d4, next_seq: 100, last_completed_ms: 0 });
   const e = await rejects(
     sync({ transport: t, store, now: () => 1e12, idleTimeoutMs: FAST_TIMEOUT_MS }),
     (x) => x instanceof SyncError,
@@ -196,8 +222,8 @@ test('sync: malformed packet is rejected whole and re-requested', async () => {
   t.setPacketHandler = (p) => {
     t._p = p || (() => {});
   };
-  await store.putSyncState({ boot_id: 0xa1b2c3d4, next_seq: 100, last_completed_ms: 0 });
-  await store.ensureSegment(0xa1b2c3d4, 0);
+  const seg = await store.createSegment(0xa1b2c3d4, 0);
+  await store.putSyncState({ segment_id: seg, boot_id: 0xa1b2c3d4, next_seq: 100, last_completed_ms: 0 });
   const r = await sync({ transport: t, store, now: () => 1e12, idleTimeoutMs: FAST_TIMEOUT_MS });
   eq(r.rejectedPackets, 1);
   eq(r.retries, 1);

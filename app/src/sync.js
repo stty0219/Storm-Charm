@@ -40,7 +40,9 @@ const TIMEOUT = Symbol('timeout');
 /**
  * Run one sync.
  * @returns report {
- *   newSegment, segmentReason ('first'|'reboot'|null), bootId, fromSeq, endSeq,
+ *   newSegment, segmentReason ('first'|'reboot'|'seq_mismatch'|null),
+ *   seqMismatch ({ storedNextSeq, deviceNextSeq } when segmentReason is 'seq_mismatch', else null),
+ *   segmentId, bootId, fromSeq, endSeq,
  *   skipped, retries, received, rejectedPackets, ignoredPackets,
  *   sinceLastSyncMs (null on first sync), batteryMv, info, status }
  * @throws SyncError with .report on failure (records received so far are kept).
@@ -56,10 +58,10 @@ export async function sync({
   const status = decodeStatus(await transport.readStatus());
   const startMs = now();
   const bootId = status.boot_id;
-  await store.putAnchor(makeAnchor(bootId, status.uptime_s, startMs));
 
   const prev = await store.getSyncState();
   let segmentReason = null;
+  let seqMismatch = null;
   let fromSeq;
   let skipped = 0;
   if (!prev) {
@@ -68,25 +70,29 @@ export async function sync({
   } else if (prev.boot_id !== bootId) {
     segmentReason = 'reboot';
     fromSeq = status.oldest_seq;
+  } else if (prev.next_seq > status.next_seq) {
+    // Same boot_id but our stored position is ahead of the device: data inconsistency
+    // (e.g. two boots drew the same random boot_id). Start a new segment, keep old data.
+    // Added during implementation; pending confirmation (app/NOTES.md).
+    segmentReason = 'seq_mismatch';
+    seqMismatch = { storedNextSeq: prev.next_seq, deviceNextSeq: status.next_seq };
+    fromSeq = status.oldest_seq;
   } else {
     fromSeq = prev.next_seq;
-    if (fromSeq > status.next_seq) {
-      throw new SyncError(
-        'seq_ahead',
-        `stored next_seq ${fromSeq} is ahead of device next_seq ${status.next_seq} for the same boot_id`,
-      );
-    }
     if (fromSeq < status.oldest_seq) {
       skipped = status.oldest_seq - fromSeq; // overwritten in the ring buffer before we synced
       fromSeq = status.oldest_seq;
     }
   }
-  if (segmentReason) await store.ensureSegment(bootId, startMs);
+  const segmentId = segmentReason ? await store.createSegment(bootId, startMs) : prev.segment_id;
+  await store.putAnchor({ ...makeAnchor(bootId, status.uptime_s, startMs), segment_id: segmentId });
   const lastCompletedMs = prev ? prev.last_completed_ms : null;
 
   const report = {
     newSegment: segmentReason !== null,
     segmentReason,
+    seqMismatch,
+    segmentId,
     bootId,
     fromSeq,
     endSeq: null,
@@ -103,7 +109,7 @@ export async function sync({
 
   let expected = fromSeq; // next seq we need; everything below it is stored contiguously
   const saveProgress = () =>
-    store.putSyncState({ boot_id: bootId, next_seq: expected, last_completed_ms: lastCompletedMs });
+    store.putSyncState({ segment_id: segmentId, boot_id: bootId, next_seq: expected, last_completed_ms: lastCompletedMs });
   await saveProgress();
 
   // Notification queue. Packets are copied on arrival.
@@ -207,7 +213,7 @@ export async function sync({
       }
       const fresh = pkt.records
         .filter((r) => r.seq >= expected) // drop the overlapping part
-        .map((r) => ({ boot_id: bootId, ...r }));
+        .map((r) => ({ segment_id: segmentId, boot_id: bootId, ...r }));
       await store.putRecords(fresh);
       report.received += fresh.length;
       expected = lastSeq + 1;
@@ -223,6 +229,6 @@ export async function sync({
     transport.setPacketHandler(null, null);
   }
 
-  await store.putSyncState({ boot_id: bootId, next_seq: expected, last_completed_ms: now() });
+  await store.putSyncState({ segment_id: segmentId, boot_id: bootId, next_seq: expected, last_completed_ms: now() });
   return report;
 }

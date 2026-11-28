@@ -127,13 +127,14 @@ test('scenario 5: reboot mid-way -> new boot_id, new segment, seq and uptime res
   eq(r.received, 31);
   const segs = await store.getSegments();
   deepEq(segs.map((s) => s.boot_id), [oldBoot, r.bootId]);
-  const newRecs = await store.getRecords({ boot_id: r.bootId });
+  ok(r.segmentId !== first.segmentId, 'new segment id');
+  const newRecs = await store.getRecords({ segment_id: r.segmentId });
   eq(newRecs[0].seq, 0);
   eq(newRecs[0].uptime_s, 0);
-  eq((await store.getRecords({ boot_id: oldBoot })).length, 61);
+  eq((await store.getRecords({ segment_id: first.segmentId })).length, 61);
 
   const recs = await timedRecords(store);
-  const runs = buildSeries(recs, 'temperature', 120);
+  const { runs } = buildSeries(recs, 'temperature', 120);
   eq(runs.length, 2); // line broken at the reboot
   // new segment's first sample is placed after the old segment's last one
   const lastOld = recs.filter((x) => x.boot_id === oldBoot).at(-1).time_ms;
@@ -163,11 +164,13 @@ test('scenario 6: sampling gap and sensor failures -> skipped values, times kept
   eq(s32.humidity_cpct, null);
   ok(s32.temperature_cdeg !== null && s32.pressure_pa !== null, 'other fields of seq 32 valid');
 
-  const tRuns = buildSeries(recs, 'temperature', 120);
+  const { runs: tRuns, invalid: tInvalid } = buildSeries(recs, 'temperature', 120);
   eq(tRuns.length, 2, 'broken only at the 30 min gap');
   eq(tRuns[0].length + tRuns[1].length, recs.filter((x) => x.temperature_cdeg !== null).length);
-  const hRuns = buildSeries(recs, 'humidity', 120);
+  const { runs: hRuns, invalid: hInvalid } = buildSeries(recs, 'humidity', 120);
   eq(hRuns.length, 2);
+  eq(tInvalid, 2); // seq 31 and the last sample
+  eq(hInvalid, 2); // seq 31 and seq 32
 
   const last = recs.at(-1);
   eq(last.temperature_cdeg, null);

@@ -20,13 +20,16 @@ test('time: anchor from the status vector, record at uptime 3600 = host_time - 8
   eq(uptimeToHostMs(anchor, rec.uptime_s), T0 - 82800 * 1000);
 });
 
-test('time: attachTimes uses the anchor of each boot', () => {
+test('time: attachTimes uses the anchor of each segment (same boot_id, different segments)', () => {
   const recs = [
-    { boot_id: 1, uptime_s: 100 },
-    { boot_id: 2, uptime_s: 100 },
-    { boot_id: 3, uptime_s: 100 },
+    { segment_id: 1, boot_id: 9, uptime_s: 100 },
+    { segment_id: 2, boot_id: 9, uptime_s: 100 },
+    { segment_id: 3, boot_id: 9, uptime_s: 100 },
   ];
-  const out = attachTimes(recs, [makeAnchor(1, 200, T0), makeAnchor(2, 1100, T0)]);
+  const out = attachTimes(recs, [
+    { ...makeAnchor(9, 200, T0), segment_id: 1 },
+    { ...makeAnchor(9, 1100, T0), segment_id: 2 },
+  ]);
   eq(out[0].time_ms, T0 - 100 * 1000);
   eq(out[1].time_ms, T0 - 1000 * 1000);
   eq(out[2].time_ms, null);
@@ -163,10 +166,11 @@ test('risk: negative temperatures', () => {
 
 // --- series ----------------------------------------------------------------------
 
-test('series: sorted, invalid skipped, broken at gaps > GAP_FACTOR x interval and at reboot', () => {
+test('series: sorted, invalid skipped, broken at gaps > GAP_FACTOR x interval and at segment change', () => {
   const iv = 120;
-  const rec = (boot, s, temp) => ({
-    boot_id: boot,
+  const rec = (seg, s, temp) => ({
+    segment_id: seg,
+    boot_id: 5,
     time_ms: T0 + s * 1000,
     temperature_cdeg: temp,
     humidity_cpct: 5000,
@@ -178,41 +182,66 @@ test('series: sorted, invalid skipped, broken at gaps > GAP_FACTOR x interval an
     rec(1, 120, null), // invalid: skipped, gap 240 s <= 360 s keeps the line
     rec(1, 240 + GAP_FACTOR * iv, 2100), // exactly 3x: still connected
     rec(1, 240 + GAP_FACTOR * iv + GAP_FACTOR * iv + 1, 2200), // > 3x: break
-    rec(2, 240 + GAP_FACTOR * iv * 2 + 1 + 120, 2300), // reboot: break
+    rec(2, 240 + GAP_FACTOR * iv * 2 + 1 + 120, 2300), // new segment (same boot_id): break
   ];
-  const runs = buildSeries(recs, 'temperature', iv);
-  deepEq(runs.map((r) => r.map((p) => p.v)), [[20, 20, 21], [22], [23]]);
-  eq(buildSeries(recs, 'pressure', iv)[0][0].v, 1010);
+  const s = buildSeries(recs, 'temperature', iv);
+  deepEq(s.runs.map((r) => r.map((p) => p.v)), [[20, 20, 21], [22], [23]]);
+  eq(s.invalid, 1);
+  eq(s.suspect, 0);
+  eq(buildSeries(recs, 'pressure', iv).runs[0][0].v, 1010);
 });
 
 test('series: dew point depression series skips invalid humidity', () => {
-  const runs = buildSeries(
+  const s = buildSeries(
     [
-      { boot_id: 1, time_ms: T0, temperature_cdeg: 2500, humidity_cpct: 6000 },
-      { boot_id: 1, time_ms: T0 + 120000, temperature_cdeg: 2500, humidity_cpct: null },
+      { segment_id: 1, time_ms: T0, temperature_cdeg: 2500, humidity_cpct: 6000 },
+      { segment_id: 1, time_ms: T0 + 120000, temperature_cdeg: 2500, humidity_cpct: null },
     ],
     'dewPointDepression',
     120,
   );
-  eq(runs.length, 1);
-  eq(runs[0].length, 1);
-  near(runs[0][0].v, 8.31, 0.005);
+  eq(s.runs.length, 1);
+  eq(s.runs[0].length, 1);
+  eq(s.invalid, 1);
+  near(s.runs[0][0].v, 8.31, 0.005);
+});
+
+test('series: humidity <= 0 or > 100 % is suspect: not drawn, counted separately', () => {
+  const rec = (s, hum) => ({ segment_id: 1, time_ms: T0 + s * 1000, temperature_cdeg: 2500, humidity_cpct: hum, pressure_pa: 101000 });
+  const recs = [rec(0, 6000), rec(120, 0), rec(240, 10001), rec(360, 10000), rec(480, null), rec(600, 6100)];
+  const h = buildSeries(recs, 'humidity', 120);
+  deepEq(h.runs.map((r) => r.map((p) => p.v)), [[60, 100, 61]]); // 100.00 % is plausible
+  eq(h.suspect, 2);
+  eq(h.invalid, 1);
+  const d = buildSeries(recs, 'dewPointDepression', 120);
+  eq(d.suspect, 2);
+  eq(d.runs.flat().length, 3);
+  const t = buildSeries(recs, 'temperature', 120); // suspect humidity does not affect temperature
+  eq(t.runs.flat().length, 6);
+  eq(t.suspect, 0);
 });
 
 // --- store -------------------------------------------------------------------------
 
-test('store: async interface, upsert by (boot_id, seq), returns copies', async () => {
+test('store: async interface, segments by segment_id, upsert by (segment_id, seq), returns copies', async () => {
   const s = new MemoryStore();
   eq(await s.getSyncState(), null);
-  await s.ensureSegment(7, T0);
-  await s.ensureSegment(7, T0 + 1); // no-op
-  await s.putRecords([{ boot_id: 7, seq: 1, uptime_s: 120 }, { boot_id: 7, seq: 0, uptime_s: 0 }]);
-  await s.putRecords([{ boot_id: 7, seq: 1, uptime_s: 120, x: 1 }]);
-  const recs = await s.getRecords();
+  const a = await s.createSegment(7, T0);
+  const b = await s.createSegment(7, T0 + 1); // same boot_id, separate segment
+  ok(a !== b, 'distinct segment ids');
+  await s.putRecords([{ segment_id: a, seq: 1, uptime_s: 120 }, { segment_id: a, seq: 0, uptime_s: 0 }]);
+  await s.putRecords([{ segment_id: a, seq: 1, uptime_s: 120, x: 1 }]);
+  await s.putRecords([{ segment_id: b, seq: 0, uptime_s: 0, y: 2 }]); // does not overwrite segment a
+  const recs = await s.getRecords({ segment_id: a });
   deepEq(recs.map((r) => r.seq), [0, 1]);
   eq(recs[1].x, 1);
+  eq(recs[0].y, undefined);
   recs[0].seq = 99;
-  eq((await s.getRecords())[0].seq, 0);
-  deepEq(await s.getSegments(), [{ boot_id: 7, created_ms: T0 }]);
+  eq((await s.getRecords({ segment_id: a }))[0].seq, 0);
+  eq((await s.getRecords()).length, 3);
+  deepEq(await s.getSegments(), [
+    { segment_id: a, boot_id: 7, created_ms: T0 },
+    { segment_id: b, boot_id: 7, created_ms: T0 + 1 },
+  ]);
   ok(s.getAnchors() instanceof Promise);
 });
