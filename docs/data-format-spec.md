@@ -161,8 +161,8 @@ BME280 的範圍以資料表為準，以下為估算：
 | 0 | `first_seq`（uint32）：這包第一筆的序號 |
 | 4 | 若干筆取樣資料，每筆 `sample_size` 位元組 |
 
-- 每包可放的筆數 = floor((通知可用位元組 − 4) ÷ 12)。通知可用位元組 = 協商後的 MTU − 3。
-- **結束標記**：只有 4 位元組標頭、沒有資料的封包，其 `first_seq` 等於 `next_seq`。
+- 每包可放的筆數 = floor((通知可用位元組 − 4) ÷ `sample_size`)（目前 `sample_size` 為 12）。通知可用位元組 = 協商後的 MTU − 3。
+- **結束標記**：只有 4 位元組標頭、沒有資料的封包，其 `first_seq` 等於**送出當下**的 `next_seq`。同步途中吊飾仍在取樣，所以它可能大於同步開始時讀到的 `next_seq`。
 - **掉包處理**：網頁發現封包的 `first_seq` 不連續，就再送一次 `START_SYNC` 從缺的位置重新要求。
 - 網頁以 `first_seq` 檢查連續性，因此不需要每包確認。
 
@@ -194,6 +194,7 @@ BME280 的範圍以資料表為準，以下為估算：
 
 ```
 連線
+ → 讀「裝置資訊」，取得 sample_size（切割「資料」通知用）
  → 讀「裝置狀態」，取得 boot_id、uptime_s、oldest_seq、next_seq、電池
  → 記錄錨點
  → boot_id 與上次相同？
@@ -208,7 +209,7 @@ BME280 的範圍以資料表為準，以下為估算：
 
 上面的流程在實作中的細節如下。標示為暫定的數值與待確認事項見 [`app/NOTES.md`](../app/NOTES.md)。
 
-訊息順序：
+訊息順序（與上面的步驟依序對應：讀裝置資訊、讀裝置狀態、記錄錨點並決定 `from_seq`、START_SYNC、收通知、結束標記）：
 
 ```mermaid
 sequenceDiagram
@@ -242,11 +243,14 @@ flowchart TD
     B -- "是" --> C{"boot_id 與上次相同？"}
     C -- "否" --> F2["新區段（重開機），from_seq = oldest_seq"]
     C -- "是" --> D{"上次的 next_seq 大於裝置的 next_seq？"}
-    D -- "是" --> E1["錯誤 seq_ahead，不寫入"]
+    D -- "是" --> F5["資料不一致（依實作補上，待確認）：新區段，from_seq = oldest_seq，舊資料保留，結果標示 seqMismatch"]
     D -- "否" --> G{"上次的 next_seq 小於 oldest_seq？"}
     G -- "是" --> F3["中間資料被覆蓋：skipped = oldest_seq 減上次的 next_seq，from_seq = oldest_seq"]
     G -- "否" --> F4["from_seq = 上次的 next_seq（上次最後序號加 1）"]
 ```
+
+- **【依實作補上，待確認】資料不一致：** `boot_id` 與上次相同，但上次記錄的 `next_seq` 大於吊飾目前的 `next_seq`。可能原因是兩次開機剛好產生相同的隨機 `boot_id`。處理方式：不拋錯，另開新區段，`from_seq = oldest_seq`，舊區段的資料與錨點保留；同步結果以 `segmentReason = 'seq_mismatch'` 與 `seqMismatch`（上次的 `next_seq` 與吊飾的 `next_seq`）標示。上面的文字流程尚未包含這條規則。
+- 區段以網頁自己產生的區段編號區分，不直接用 `boot_id`，所以兩個區段即使 `boot_id` 相同，資料也不會互相覆蓋。
 
 收到通知封包後的判斷（`expected` 是下一個需要的序號）：
 

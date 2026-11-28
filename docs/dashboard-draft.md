@@ -217,7 +217,7 @@ flowchart LR
 ```
 
 - **傳輸介面**（假裝置實作，之後的 Web Bluetooth 也照這組）：`readInfo()`、`readStatus()`、`readLive()` 回傳位元組；`writeControl(bytes)` 寫入控制指令；`setPacketHandler(onPacket, onError)` 接收資料通知與連線中斷。所有資料都以位元組穿過這個介面。
-- **儲存介面**（所有方法回傳 Promise，之後換 IndexedDB 版不改上層）：`getSyncState`、`putSyncState`、`putAnchor`、`getAnchors`、`ensureSegment`、`getSegments`、`putRecords`、`getRecords`。
+- **儲存介面**（所有方法回傳 Promise，之後換 IndexedDB 版不改上層）：`getSyncState`、`putSyncState`、`createSegment`、`getSegments`、`putAnchor`、`getAnchors`、`putRecords`、`getRecords`。區段、錨點與取樣都以網頁產生的 `segment_id` 區分，不直接用 `boot_id`。
 - `fake/` 與 `src/` 互不 import；假裝置的編碼器和解碼器沒有共用程式碼。
 - `risk.js` 與 `dewpoint.js` 不使用瀏覽器 API，可單獨 import 與測試。
-- 趨勢資料：依時間排序、略過無效值，在相鄰兩點相隔超過 3 × `sample_interval_s`（暫定）或 `boot_id` 改變處斷線。
+- 趨勢資料：依時間排序，略過讀取失敗的值；濕度 ≤ 0 或 > 100 % 視為可疑，和風險判斷一樣不畫、不用（濕度圖與露點差圖）。結果回傳 `{ runs, invalid, suspect }`，後兩者是略過的筆數。在相鄰兩點相隔超過 3 × `sample_interval_s`（暫定）或區段改變處斷線。
