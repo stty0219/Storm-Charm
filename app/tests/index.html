@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storm Charm tests</title>
+<style>
+  body { background: #111; color: #ddd; font: 14px/1.5 ui-monospace, Consolas, monospace; margin: 16px; }
+  #summary { font-weight: bold; margin-bottom: 8px; }
+  #summary[data-status="pass"] { color: #6c6; }
+  #summary[data-status="fail"] { color: #e66; }
+  pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<!-- Test page only, not the app UI. Serve app/ over http (ES modules do not load from file://). -->
+<div id="summary" data-status="running">running…</div>
+<pre id="out"></pre>
+<script type="module">
+  import { runAll } from './all.js';
+  const out = document.getElementById('out');
+  const summary = document.getElementById('summary');
+  const r = await runAll((line) => { out.textContent += line + '\n'; });
+  const pass = r.failed === 0;
+  summary.dataset.status = pass ? 'pass' : 'fail';
+  summary.textContent = `${pass ? 'PASS' : 'FAIL'}: ${r.passed} passed, ${r.failed} failed, ${r.total} total`;
+  document.title = `${pass ? 'PASS' : 'FAIL'} - Storm Charm tests`;
+</script>
+</body>
+</html>
