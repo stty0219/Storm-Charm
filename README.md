@@ -226,7 +226,7 @@ Date: Nov 12 2021
 
 ## 12. 歷史資料分析（方法與結果）
 
-在動手做硬體之前，先用氣象署測站的歷史觀測檢查：哪些訊號在降雨前真的有出現，並取得初始門檻。腳本見 [`analysis/analyze_station_rain.py`](analysis/analyze_station_rain.py)。
+在動手做硬體之前，先用氣象署測站的歷史觀測檢查：哪些訊號在降雨前真的有出現，並取得初始門檻。腳本見 [`CODiS/analysis/analyze_station_rain.py`](CODiS/analysis/analyze_station_rain.py)。
 
 ### 12.1 資料
 
@@ -282,7 +282,7 @@ Date: Nov 12 2021
 
 ```bash
 pip install pandas numpy scikit-learn   # scikit-learn 可省略
-python analysis/analyze_station_rain.py data/taipei_466920_hourly_2025.csv --out-dir analysis/results/
+python CODiS/analysis/analyze_station_rain.py CODiS/output/taipei_466920_hourly_2025.csv --out-dir CODiS/analysis/results/
 ```
 
 可調參數：`--horizon`（往後看幾小時，預設 2）、`--rain-threshold`（降雨門檻 mm，預設 0.1）、`--split`（模型驗證的切分日期）。之後換測站、換年份，或把吊飾資料整理成相同欄位，都可以用同一套流程。
