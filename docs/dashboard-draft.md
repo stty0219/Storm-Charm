@@ -74,6 +74,47 @@
 
 沒有條件成立時顯示「目前沒有明顯的降雨訊號」，不說「不會下雨」。
 
+### 判斷流程（`app/src/risk.js` 目前的實作）
+
+門檻同上表。標示為暫定的值（「約 2 小時」的 ±10 分鐘）與待確認事項見 [`app/NOTES.md`](../app/NOTES.md)。
+
+```mermaid
+flowchart TD
+    A["取最新一筆溫度與濕度都有效、且濕度大於 0 不超過 100 % 的取樣，其時間為 at"] --> B{"找得到？"}
+    B -- "否" --> N["不評估，回傳 null"]
+    B -- "是" --> H{"濕度 ≥ 90 %？"}
+    H -- "是" --> HI["等級：高"]
+    H -- "否" --> M{"濕度 ≥ 85 %？"}
+    M -- "是" --> ME["等級：中"]
+    M -- "否" --> LO["等級：低"]
+    HI --> D{"露點差 ≤ 2 °C？"}
+    ME --> D
+    LO --> D
+    D -- "是" --> DH["等級改為高"] --> T
+    D -- "否" --> T{"此時等級為中以上？"}
+    T -- "否" --> OUT["輸出結果"]
+    T -- "是" --> R{"找得到時間在 at 減 2 小時 ±10 分鐘內的有效溫度？"}
+    R -- "否，不評估加強" --> OUT
+    R -- "是" --> Q{"那時溫度減 at 時溫度 ≥ 2 °C？"}
+    Q -- "否" --> OUT
+    Q -- "是" --> E["加強：enhanced，等級為中時升為高"] --> OUT
+```
+
+- 「2 小時前」以時間戳記比對，不以筆數；取時間最接近的一筆，可以跨開機區段。
+- 氣溫驟降不單獨觸發：等級為低時，即使降幅達到門檻也不加強。
+
+輸出是結構化資料，文字由畫面決定：
+
+| 欄位 | 內容 |
+|---|---|
+| `level` | `low`、`medium`、`high` |
+| `enhanced` | 是否有加強標記 |
+| `conditions` | 成立的條件，每項為 `{ id, value, threshold }`；`id` 為 `humidity_ge_85`、`humidity_ge_90`、`dew_point_depression_le_2`、`temp_drop_2h_ge_2`。濕度只列成立的最高一條 |
+| `dewPoint`、`dewPointDepression` | °C |
+| `tempDrop`、`tempDropRefAt` | 2 小時降幅（°C，正值代表降溫）與參考取樣的時間；找不到參考取樣時為 `null` |
+| `historyRef` | 歷史參考的代碼：最終等級，有加強時另加 `enhanced`，例如 `['high', 'enhanced']` |
+| `at` | 評估所用取樣的時間（毫秒），讓畫面標示資料是否為最新 |
+
 ## 5. 計算與換算
 
 ### 露點與露點差
@@ -143,3 +184,40 @@ Td = b·γ / (a − γ)
 | 趨勢範圍與降採樣方式 | 看實際效能與資料量 |
 | 歷史參考文字 | 吊飾資料累積後改用自己的結果 |
 | 手機版（階段 B） | 另訂，資訊量較簡約 |
+
+## 10. 資料流與模組架構（已實作的部分）
+
+目前 `app/` 只有核心邏輯與測試，以假裝置驅動；畫面、Web Bluetooth、IndexedDB 與 CSV 匯出還沒做。
+
+```mermaid
+flowchart LR
+    subgraph FAKE["app/fake（只供測試）"]
+        WX["weather.js：亂數器與天氣模型"]
+        FD["fake-device.js：假裝置、獨立的位元組編碼器、環形緩衝區"]
+    end
+    subgraph SRC["app/src"]
+        SYNC["sync.js：同步流程"]
+        DEC["decoder.js：位元組與欄位互轉"]
+        STORE["store-memory.js：記憶體版儲存"]
+        TIME["time.js：錨點換算"]
+        DP["dewpoint.js：Magnus 公式"]
+        RISK["risk.js：風險判斷"]
+        SER["series.js：趨勢資料"]
+    end
+    WX --> FD
+    FD -- "位元組：裝置資訊、裝置狀態、即時值、資料通知" --> SYNC
+    SYNC -- "位元組：控制指令" --> FD
+    SYNC -- "位元組與欄位互轉" --> DEC
+    SYNC -- "取樣、區段、錨點、同步紀錄" --> STORE
+    STORE -- "取樣與錨點" --> TIME
+    TIME -- "附上實際時間的取樣" --> RISK
+    TIME -- "附上實際時間的取樣" --> SER
+    DP --> RISK
+    DP --> SER
+```
+
+- **傳輸介面**（假裝置實作，之後的 Web Bluetooth 也照這組）：`readInfo()`、`readStatus()`、`readLive()` 回傳位元組；`writeControl(bytes)` 寫入控制指令；`setPacketHandler(onPacket, onError)` 接收資料通知與連線中斷。所有資料都以位元組穿過這個介面。
+- **儲存介面**（所有方法回傳 Promise，之後換 IndexedDB 版不改上層）：`getSyncState`、`putSyncState`、`putAnchor`、`getAnchors`、`ensureSegment`、`getSegments`、`putRecords`、`getRecords`。
+- `fake/` 與 `src/` 互不 import；假裝置的編碼器和解碼器沒有共用程式碼。
+- `risk.js` 與 `dewpoint.js` 不使用瀏覽器 API，可單獨 import 與測試。
+- 趨勢資料：依時間排序、略過無效值，在相鄰兩點相隔超過 3 × `sample_interval_s`（暫定）或 `boot_id` 改變處斷線。

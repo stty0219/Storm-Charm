@@ -36,7 +36,11 @@
 - 假裝置的編碼器要**獨立於解碼器撰寫**，不共用程式碼，否則同樣的錯誤會互相抵消。
 - 規格第 3 節的測試向量必須通過：位元組 `10 0E 00 00 CD 8B 01 00 29 09 E8 17` 對應 `uptime_s = 3600`、`pressure_pa = 101325`、`temperature_cdeg = 2345`、`humidity_cpct = 6120`。露點測試向量見 `docs/dashboard-draft.md` 第 5 節。
 - 畫面用 CSS 排版，不用字元畫框線；不依賴表情符號；風險等級除了顏色，也要有文字。
-- 怎麼執行與測試：app 建立後在這裡補上。
+- 怎麼執行與測試（目前只有核心邏輯與測試，還沒有畫面）：
+  - Node：在 repo 根目錄執行 `node app/tests/run-node.mjs`。全部通過時結束碼為 0，有失敗時為 1。
+  - 瀏覽器：在 `app/` 目錄執行 `python -m http.server 8765 --bind 127.0.0.1`，開啟 `http://127.0.0.1:8765/tests/index.html`。ES modules 不能從 `file://` 載入，所以需要本機伺服器；它只是開發工具，不是 app 的相依。只綁 localhost。
+  - 測試檔清單在 `app/tests/all.js`，兩個執行方式共用。新增測試檔要加進去。
+  - 待確認事項與暫定值記在 `app/NOTES.md`。
 
 ## 風險判斷的原則
 
