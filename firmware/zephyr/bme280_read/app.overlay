@@ -1,0 +1,12 @@
+/*
+ * BME280 on the XIAO I2C pins (D4 = SDA, D5 = SCL; i2c1 in the xiao_ble board files).
+ * Address 0x76, as found by firmware/arduino/i2c_id_check.
+ */
+&xiao_i2c {
+	status = "okay";
+
+	bme280: bme280@76 {
+		compatible = "bosch,bme280";
+		reg = <0x76>;
+	};
+};

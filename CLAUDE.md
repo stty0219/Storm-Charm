@@ -10,7 +10,7 @@
 | `docs/data-format-spec.md` | 吊飾與網頁之間的資料格式與 BLE 服務（**合約**） |
 | `docs/dashboard-draft.md` | 戰情室畫面、風險等級規則、趨勢圖與警示 |
 | `docs/dev-environment.md` | Zephyr 開發環境（WSL2） |
-| `firmware/` | 韌體。`bringup/` 是 Arduino 硬體驗證程式 |
+| `firmware/` | 韌體。`arduino/` 是 Arduino 硬體驗證程式；`zephyr/` 是 Zephyr 程式（`bme280_read/` 為 Zephyr 版硬體驗證） |
 | `app/` | 網頁 App（戰情室） |
 | `CODiS/` | 中央氣象署 CODiS 臺北站（466920）逐時觀測資料：爬蟲 `crawl_codis.py` 與說明 `CODiS/README.md`，用來取得風險門檻的初始值 |
 | `CODiS/analysis/` | 測站歷史資料分析腳本 |

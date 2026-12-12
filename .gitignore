@@ -2,3 +2,5 @@
 CODiS/raw/
 CODiS/logs/
 CODiS/output/
+# Zephyr build output
+build/
