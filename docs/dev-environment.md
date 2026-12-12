@@ -104,6 +104,33 @@ alias zenv='source ~/zephyrproject/.venv/bin/activate'
 
 VS Code 是否能在開新終端機時自動啟用 venv，尚未確認。【待查】
 
+### 4.1 編譯專案自己的韌體（【已驗證】）
+
+專案的 Zephyr 程式放在 repo 的 `~/Storm-Charm/firmware/zephyr/` 底下，不放進 `~/zephyrproject`（官方稱為 freestanding application）。每個程式是一個資料夾：
+
+| 檔案 | 用途 |
+|---|---|
+| `CMakeLists.txt` | 宣告這是 Zephyr 程式、要編哪些 `.c` |
+| `prj.conf` | Kconfig 設定（開哪些功能，例如 `CONFIG_SENSOR=y`） |
+| `app.overlay` | devicetree 補充（例如 BME280 接在哪條 I2C、位址多少） |
+| `src/main.c` | 程式本體 |
+
+`~/Storm-Charm` 不在 west 工作區裡，直接執行 `west build` 會出現 `unknown command "build"`。先設定 `ZEPHYR_BASE` 指向 Zephyr 原始碼即可：
+
+```bash
+source ~/zephyrproject/.venv/bin/activate
+export ZEPHYR_BASE=~/zephyrproject/zephyr
+cd ~/Storm-Charm
+west build -p always -b xiao_ble -d firmware/zephyr/bme280_read/build firmware/zephyr/bme280_read
+```
+
+- `-d` 指定編譯輸出的資料夾，放在程式自己的資料夾底下；`.gitignore` 已排除 `build/`。
+- 產出：`firmware/zephyr/bme280_read/build/zephyr/zephyr.uf2`，燒錄方式見第 5 節。
+
+**BME280 驗證程式**（`firmware/zephyr/bme280_read/`）：用 Zephyr 內建的 BME280 驅動（`bosch,bme280`），位址 `0x76`，接在 `xiao_i2c`（D4 = SDA、D5 = SCL，與 Arduino `Wire` 相同）；設定與 Arduino 版相同（forced mode、1× 取樣、不開濾波）。每 2 秒輸出一行 `ms,temperature_C,humidity_pct,pressure_hPa`，格式與 `firmware/arduino/bme280_read` 相同。已在實機燒錄、讀得到數值。
+
+**看輸出**：`xiao_ble` 預設把 console（`printk`）接到 USB CDC ACM 序列埠。燒錄後板子重開，Windows 會出現一個 COM 埠（USB VID `2fe3`，號碼可能和跑 Arduino 時不同），用 Arduino IDE 的 Serial Monitor 或 PuTTY 開啟即可。
+
 ## 5. 燒錄方式
 
 目前**手動拖檔案**，不使用 `west flash`：
@@ -127,6 +154,7 @@ VS Code 是否能在開新終端機時自動啟用 venv，尚未確認。【待�
 | 網路上有一份依賴清單含 `python2`、`python-yaml` | 舊版清單，在 Ubuntu 24.04 上不適用，建置環境一律以 Zephyr 官方 Getting Started 為準 |
 | 開新終端機找不到 `west` | 沒有啟用虛擬環境，先 `source ~/zephyrproject/.venv/bin/activate` |
 | 把 `xiao_nrf52840_plus` 當成自己的板子 | 那是 Plus 版，這塊板子是 `xiao_ble` |
+| 在 `~/Storm-Charm` 執行 `west build` 出現 `unknown command "build"` | 目前目錄不在 west 工作區裡，先 `export ZEPHYR_BASE=~/zephyrproject/zephyr`（見 4.1） |
 | Arduino IDE 編譯報 `exec: "python": executable file not found` | 與 Zephyr 環境無關，是 Windows 端需要有 `python` 在 PATH 中（見 README 實測紀錄） |
 
 ## 7. 版本紀錄（【已驗證】）
@@ -145,5 +173,6 @@ VS Code 是否能在開新終端機時自動啟用 venv，尚未確認。【待�
 ## 8. 日後可以改進
 
 - 把環境寫成 Dockerfile，加上固定版本的 west manifest，放進 repo，讓換電腦或多年後回頭都能重建同樣的環境。【尚未做】
-- 專案自己的韌體放在 `~/storm-charm/firmware/`，編譯時如何告訴 west 找到 Zephyr 工作區，要看官方的「應用程式開發」章節。【待查】
-- 確認 `.uf2` 是否為這塊板子預設的輸出（目前 blinky 有產生，已能燒錄）。
+- ~~專案韌體如何讓 west 找到 Zephyr 工作區~~：已解決，設定 `ZEPHYR_BASE`，見 4.1。
+- ~~`.uf2` 是否為這塊板子預設的輸出~~：是。板子設定檔 `boards/seeed/xiao_ble/xiao_ble_defconfig` 有 `CONFIG_BUILD_OUTPUT_UF2=y`。
+- 每次開終端機都要設 `ZEPHYR_BASE`，可評估寫進別名或 `~/.bashrc`。【尚未做】

@@ -36,9 +36,10 @@
 - 假裝置的編碼器要**獨立於解碼器撰寫**，不共用程式碼，否則同樣的錯誤會互相抵消。
 - 規格第 3 節的測試向量必須通過：位元組 `10 0E 00 00 CD 8B 01 00 29 09 E8 17` 對應 `uptime_s = 3600`、`pressure_pa = 101325`、`temperature_cdeg = 2345`、`humidity_cpct = 6120`。露點測試向量見 `docs/dashboard-draft.md` 第 5 節。
 - 畫面用 CSS 排版，不用字元畫框線；不依賴表情符號；風險等級除了顏色，也要有文字。
-- 怎麼執行與測試（目前只有核心邏輯與測試，還沒有畫面）：
+- 怎麼執行與測試（目前只有核心邏輯與測試，還沒有畫面；指令都在 WSL 的 `~/Storm-Charm` 執行）：
   - Node：在 repo 根目錄執行 `node app/tests/run-node.mjs`。全部通過時結束碼為 0，有失敗時為 1。
-  - 瀏覽器：在 `app/` 目錄執行 `python -m http.server 8765 --bind 127.0.0.1`，開啟 `http://127.0.0.1:8765/tests/index.html`。ES modules 不能從 `file://` 載入，所以需要本機伺服器；它只是開發工具，不是 app 的相依。只綁 localhost。
+    - WSL 目前沒有安裝 Linux 版 Node，改用 Windows 的 Node（v24），從 WSL 直接呼叫，不需另外安裝：`"/mnt/c/Program Files/nodejs/node.exe" app/tests/run-node.mjs`。
+  - 瀏覽器：在 `app/` 目錄執行 `python3 -m http.server 8765 --bind 127.0.0.1`，在 Windows 的瀏覽器開啟 `http://127.0.0.1:8765/tests/index.html`。ES modules 不能從 `file://` 載入，所以需要本機伺服器；它只是開發工具，不是 app 的相依。只綁 localhost。
   - 測試檔清單在 `app/tests/all.js`，兩個執行方式共用。新增測試檔要加進去。
   - 待確認事項與暫定值記在 `app/NOTES.md`。
 
@@ -52,9 +53,11 @@
 ## 韌體與開發環境
 
 - 韌體用 Zephyr（上游 Zephyr + Zephyr SDK），在 WSL2 Ubuntu 24.04 開發，板子名稱是 `xiao_ble`（**不是** `xiao_nrf52840_plus`）。細節見 `docs/dev-environment.md`。
+- 專案、Zephyr 工作區（`~/zephyrproject`）與 Claude Code 都在 WSL；不要把專案放到 `/mnt/c/` 底下。
 - 每個新終端機先啟用虛擬環境：`source ~/zephyrproject/.venv/bin/activate`。
+- 編譯專案韌體：`~/Storm-Charm` 不在 west 工作區內，先 `export ZEPHYR_BASE=~/zephyrproject/zephyr`，再 `west build -p always -b xiao_ble -d firmware/zephyr/<程式>/build firmware/zephyr/<程式>`。細節見 `docs/dev-environment.md` 4.1。
 - **不要執行 `west update`。** 目前的 Zephyr 是開發中的主線，更新可能讓能動的環境壞掉；要更新之前，先記下現在的提交編號並告知使用者。
-- 燒錄由使用者手動做：把 `build/zephyr/zephyr.uf2` 複製到 Windows，連按兩下 reset 進 bootloader，再拖進磁碟。不要使用 `west flash`。
+- 燒錄由使用者手動做：把 `<build 目錄>/zephyr/zephyr.uf2` 複製到 Windows，連按兩下 reset 進 bootloader，再拖進磁碟。不要使用 `west flash`。
 - 目前由 USB 供電，**電池尚未接上**。不要建議在確認極性、量過短路之前接電池，也不要建議用板子以外的方式對電池充電。
 
 ## 慣例
